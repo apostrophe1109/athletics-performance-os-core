@@ -24,9 +24,15 @@ jobs:
     name: Apps Script preflight (non-write)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      base: ${{ steps.verify.outputs.base }}
+      target: ${{ steps.verify.outputs.target }}
+      version: ${{ steps.verify.outputs.version }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
 
       - name: Setup Python
         uses: actions/setup-python@v7
@@ -34,8 +40,10 @@ jobs:
           python-version: "3.12"
 
       - name: Validate OAuth, Apps Script READ, deployment READ, and source parity
+        id: verify
         shell: bash
         env:
+          APOS_MODE: ${{ inputs.mode }}
           APOS_GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.APOS_GOOGLE_OAUTH_CLIENT_ID }}
           APOS_GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.APOS_GOOGLE_OAUTH_CLIENT_SECRET }}
           APOS_GOOGLE_OAUTH_REFRESH_TOKEN: ${{ secrets.APOS_GOOGLE_OAUTH_REFRESH_TOKEN }}
@@ -122,18 +130,43 @@ jobs:
 
           repo_hash = hashlib.sha256(repo_source.encode("utf-8")).hexdigest()
           live_hash = hashlib.sha256(live_source.encode("utf-8")).hexdigest()
-          if repo_hash != live_hash:
-              raise RuntimeError(
-                  "LIVE_SOURCE_MISMATCH: repo system/apps-script/Code.gs does not "
-                  "exactly match live Apps Script Code source. Refusing deploy gate."
-              )
+          # Validation is always strict. A release needs a checked base and target.
+          mode = required("APOS_MODE")
+          if mode not in ("validate", "deploy"):
+              raise RuntimeError("INVALID_MODE")
+          parity = repo_hash == live_hash
+          if mode == "validate" and not parity:
+              raise RuntimeError("LIVE_SOURCE_MISMATCH")
+          if mode == "deploy":
+              import subprocess
+              if required("GITHUB_REF") != "refs/heads/main":
+                  raise RuntimeError("MAIN_BRANCH_REQUIRED")
+              if not parity:
+                  # Only this reviewed release and the two maintenance commits directly above it.
+                  ancestor = subprocess.check_output(["git", "rev-parse", "HEAD~2"], text=True).strip()
+                  with open("system/deploy_apps_script.py", "rb") as f:
+                      deployer_hash = hashlib.sha256(f.read()).hexdigest()
+                  if (ancestor != "b5f7f06e44fe91bb83e1f7452abb14b140ea0ac6"
+                          or live_hash != "731db690e0520fc8f76fe3a6d0aa21aa54765818338dc2514df0c86fa618b2da"
+                          or repo_hash != "afaeb42f6579b61d0a6c249e0aa0334aaf022f33a4c442108a15b073c49ebd20"
+                          or deployer_hash != "dbeaa3995af7bf510077d5c8bb3732ad56e3d185984cea6ee8ae6a60e2145de6"):
+                      raise RuntimeError("UNAPPROVED_SOURCE_TRANSITION")
+              elif repo_hash == "afaeb42f6579b61d0a6c249e0aa0334aaf022f33a4c442108a15b073c49ebd20":
+                  raise RuntimeError("RELEASE_ALREADY_PRESENT_OR_PARTIALLY_APPLIED")
+              version = (deployment.get("deploymentConfig") or {}).get("versionNumber")
+              if type(version) is not int:
+                  raise RuntimeError("MISSING_DEPLOYMENT_VERSION")
+              with open(required("GITHUB_OUTPUT"), "a", encoding="utf-8") as out:
+                  print(f"base={live_hash}", file=out)
+                  print(f"target={repo_hash}", file=out)
+                  print(f"version={version}", file=out)
 
           print(json.dumps({
               "success": True,
               "oauthRefresh": "PASS",
               "scriptRead": "PASS",
               "deploymentRead": "PASS",
-              "sourceParity": "PASS",
+              "sourceParity": "PASS" if parity else "APPROVED_TRANSITION",
               "codeFileName": code_name,
               "repoSourceSha256": repo_hash,
               "liveSourceSha256": live_hash,
@@ -164,6 +197,9 @@ jobs:
           APOS_APPS_SCRIPT_DEPLOYMENT_ID: ${{ vars.APOS_APPS_SCRIPT_DEPLOYMENT_ID }}
           APOS_APPS_SCRIPT_CODE_FILE_NAME: ${{ vars.APOS_APPS_SCRIPT_CODE_FILE_NAME }}
           GITHUB_SHA: ${{ github.sha }}
+          APOS_CHECKED_BASE: ${{ needs.preflight.outputs.base }}
+          APOS_CHECKED_TARGET: ${{ needs.preflight.outputs.target }}
+          APOS_CHECKED_VERSION: ${{ needs.preflight.outputs.version }}
         run: python system/deploy_apps_script.py
 
       - name: Deployment completed

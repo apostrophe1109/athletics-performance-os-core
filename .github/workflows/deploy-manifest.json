@@ -1,0 +1,14 @@
+{
+  "system": "Athletics Performance OS",
+  "deploymentId": "SITEDEPLOY_0a70bfde82be4fd4bd93426383e0afe1",
+  "generatedAt": "2026-12-15T17:54:38.803Z",
+  "baseCommitSha": "b5f7f06e44fe91bb83e1f7452abb14b140ea0ac6",
+  "changeReason": "APOS 配備前照合を承認済みの新旧版と配備処理に限定し、検証モードの厳密一致を維持。",
+  "files": [
+    {
+      "path": ".github/workflows/apos-deploy-apps-script.yml",
+      "operation": "UPSERT",
+      "contentHash": "3196332672846abe6e5565906e8d8e338f74e4bd0810441a5eefa10fa91316f6"
+    }
+  ]
+}
