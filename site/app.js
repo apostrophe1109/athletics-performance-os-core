@@ -73,14 +73,11 @@ async function boot() {
 }
 
 async function loadDashboardData({ fromLogin = false } = {}) {
-  const revealNotBefore = Date.now() + (fromLogin && !prefersReducedMotion() ? 1650 : 0);
   if (!fromLogin) showLoading();
   state.selectedDate = state.today;
   state.viewMode = "day";
   await loadDayData(state.today, { force: true, render: false });
   state.fetchedAt = new Date();
-  const remaining = revealNotBefore - Date.now();
-  if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
   renderDashboard({ motion: fromLogin });
   setConnection("ready", "今日を表示");
   void loadBackgroundData();
@@ -102,9 +99,9 @@ async function loadDayData(date, { force = false, render = true } = {}) {
     "ASC",
     20
   );
-  const sessions = result.records || [];
+  const sessions = (result.records || []).filter(isVisibleSession);
   replaceSessionsForRange(date, date, sessions);
-  await hydrateExerciseDetailsForIds(exerciseIdsFromSessions(sessions), { render: false });
+  await hydrateExerciseDetailsForIds(exerciseIdsFromSessions(sessions.filter(s => !planLines(s.bridge).length && !isRestDay(s))), { render: false });
   const context = { sessions, menuItems: [], menuItemsLoaded: false };
   state.dayCache.set(date, context);
   state.loadedSessionRanges.add(`${date}|${date}`);
@@ -126,12 +123,13 @@ async function hydrateDayMenuItems(date, sessions) {
     ));
     context.menuItems = results
       .flatMap(result => result.records || [])
+      .filter(item => !["ARCHIVED", "CANCELLED"].includes(item.itemStatus))
       .sort((a, b) => Number(a.orderNo || 0) - Number(b.orderNo || 0));
     await hydrateExerciseDetailsForIds(
       context.menuItems.map(item => item.exerciseId || item.sourceExerciseId).filter(Boolean),
       { render: false }
     );
-    state.dayCache.set(date, context);
+    if (state.dayCache.get(date) !== context) return;
     if (state.viewMode === "day" && state.selectedDate === date) {
       state.dayContext = context;
       renderDashboard();
@@ -164,6 +162,7 @@ async function loadSecondaryData() {
     records("measurements", { sportProfileId: config.sportProfileId }, "date", "DESC", 6),
     records("exercises", { sportProfileId: config.sportProfileId, status: { $ne: "ARCHIVED" } }, "yukiName", "ASC", 6)
   ]);
+  state.executionWindowComplete = executions.total == null ? (executions.records || []).length < 50 : (executions.records || []).length >= Number(executions.total);
   state.executions = executions.records || [];
   state.historySessions = historySessions.records || [];
   state.measurements = measurements.records || [];
@@ -242,68 +241,43 @@ function renderDashboard({ motion = false } = {}) {
 
 
 function renderGoalProgress() {
-  const profile = state.profile || state.dayContext?.sportProfile || null;
-  const cycle = state.dayContext?.cycles?.[0] || null;
-  const session = state.dayContext?.sessions?.[0] || null;
-  const target = Number(profile?.targetValue);
+  const wrap = element("section", "field-goal");
+  const profile = state.profile;
   const pb = Number(profile?.personalBest);
-  const wrap = element("section", "goal-progress");
-  wrap.append(element("strong", "goal-progress__title", "18m30への現在地"));
+  const target = Number(profile?.targetValue);
+  const event = nextCompetition();
+  const deltas = target > 0 && pb > 0 ? Math.max(0, target - pb).toFixed(2) + " m" : "—";
+  const label = !state.competitionLoaded ? "次戦を確認中" : !event ? "次戦未登録" :
+    ["次戦", formatJapaneseDate(event.startDate), event.startTime, event.eventName,
+      "あと" + daysBetween(state.today, dateOnly(event.startDate)) + "日"].filter(Boolean).join("　");
+  wrap.append(element("p", "", label));
   const values = element("div", "goal-progress__values");
-  const goalText = Number.isFinite(target) && target > 0 ? target.toFixed(2) + "m" : "未設定";
-  const bestText = Number.isFinite(pb) && pb > 0 ? pb.toFixed(2) + "m" : "未登録";
-  const gapText = Number.isFinite(target) && target > 0 && Number.isFinite(pb) && pb > 0 ? Math.max(0, target - pb).toFixed(2) + "m" : "算出不可";
-  values.append(metaItem("最終目標", goalText), metaItem("登録自己ベスト", bestText), metaItem("目標との差", gapText));
+  values.append(metaItem("長期目標", target > 0 ? target.toFixed(2) + " m" : "—"),
+    metaItem("自己ベスト", pb > 0 ? pb.toFixed(2) + " m" : "—"), metaItem("目標との差", deltas));
   wrap.append(values);
-  const detail = element("p", "goal-progress__detail", "現在のCycle：" + (cycle?.cycleName || "未登録") + " ／ 今日の主適応：" + (session?.mainAdaptation || "未登録"));
-  wrap.append(detail);
   return wrap;
 }
 
 function renderTrainingWorkspace() {
   const shell = element("section", "training-shell panel--wide");
-  shell.append(renderCompetitionStrip(), renderViewTabs(), renderGoalProgress());
+  shell.append(renderViewTabs());
 
   const content = element("div", "view-content");
   if (state.viewMode === "week") content.append(renderWeekView());
   else if (state.viewMode === "month") content.append(renderMonthView());
   else content.append(renderDayView());
-  shell.append(content);
+  shell.append(content, renderGoalProgress());
   return shell;
 }
 
-function renderCompetitionStrip() {
-  const strip = element("div", "competition-strip");
-  const event = nextCompetition();
-  const brand = element("div", "competition-strip__brand");
-  brand.append(
-    element("span", "eyebrow", state.profile?.sportName || "TRIPLE JUMP"),
-    element("strong", "", "今日のトレーニング")
-  );
-
-  const target = element("div", "competition-strip__target");
-  if (!state.competitionLoaded) {
-    target.append(element("span", "competition-strip__date", "次戦 読み込み中…"));
-  } else if (event) {
-    const days = daysBetween(state.today, dateOnly(event.startDate));
-    target.append(
-      element("span", "competition-strip__date", `次戦 ${formatShortDate(event.startDate)} ${event.startTime || ""}${event.eventName ? `｜${event.eventName}` : ""}`.trim()),
-      element("span", "competition-strip__count", days >= 0 ? `あと ${days}日` : "終了")
-    );
-  } else {
-    target.append(element("span", "competition-strip__date", "次戦 未登録"));
-  }
-  strip.append(brand, target);
-  return strip;
-}
-
+// The read-only goals panel follows the daily prescription.
 function renderViewTabs() {
   const nav = element("nav", "view-tabs");
   nav.setAttribute("aria-label", "表示単位");
   [
-    ["day", "日"],
-    ["week", "週"],
-    ["month", "月"]
+    ["day", "日別"],
+    ["week", "週間"],
+    ["month", "月間"]
   ].forEach(([mode, label]) => {
     const button = element("button", "view-tab", label);
     button.type = "button";
@@ -332,43 +306,98 @@ async function switchViewMode(mode) {
   renderDashboard({ motion: true });
 }
 
+function isVisibleSession(session) {
+  return session && !["ARCHIVED", "CANCELLED"].includes(String(session.planStatus || "").toUpperCase());
+}
+
+function isRestDay(s) {
+  if (!s || /ACTIVE[ _-]*REST|アクティブレスト/i.test([s.role, s.title, s.intensity].join(" "))) return false;
+  return /^(?:COMPLETE[ _-]+)?REST$/i.test(String(s.role || "").trim()) ||
+    /noTraining\s*=\s*true/i.test(s.requirements || "") || s.noTraining === true;
+}
+
+// Parse only the three-column session format. Never infer a dose from the aim of the session.
+function planLines(value) {
+  const raw = String(value || "").trim();
+  if (!raw.includes("｜")) return [];
+  const rows = raw.split(/\r?\n/).filter(s => s.trim()).map(s => s.split("｜").map(t => t.trim()));
+  return rows.every(row => row.length === 3 && row[0] && row[1]) ? rows : [];
+}
+
+function loadLabel(s) {
+  const value = String(s?.intensity || "").trim();
+  return ({ HIGH: "高強度", MEDIUM: "中強度", LOW: "低強度", MAX: "最大強度",
+    VERY_HIGH: "高強度", RECOVERY: "回復", REST: "休養" })[value] || value;
+}
+
+function fieldNote(parent, label, value, mode = "") {
+  if (!value) return;
+  const line = element("div", "field-note " + mode);
+  line.append(element("strong", "", label), element("span", "", hideExerciseMasterIds(value)));
+  parent.append(line);
+}
+
 function renderDayView() {
   const wrap = element("div", "day-view");
   wrap.append(renderPeriodNavigator("day"));
-  const context = state.dayContext || state.context || {};
-  const sessions = context.sessions || [];
-  const primary = sessions[0] || null;
-  const intensity = sessionIntensity(primary);
-
-  if (primary) {
-    const concept = element("section", "concept-card concept-card--primary");
-    concept.append(
-      element("span", "concept-card__label", "今日の練習コンセプト"),
-      element("strong", "", primary.purpose || primary.mainAdaptation || primary.role || "計画どおりに実施")
-    );
-    if (primary.cue) concept.append(element("p", "concept-card__cue", primary.cue));
-    wrap.append(concept);
+  const context = state.dayContext || {};
+  const date = state.selectedDate;
+  const sessions = (context.sessions || []).filter(s => isVisibleSession(s) && dateOnly(s.sessionDate) === date);
+  const stamp = (date === state.today ? "今日　" : "") + date.slice(0, 4) + "年" + formatJapaneseDate(date);
+  if (!sessions.length) {
+    const blank = element("section", "field-focus");
+    blank.append(element("span", "field-stamp", stamp), element("h2", "", "計画未登録"),
+      element("p", "", "この日の予定はまだありません。休養日の登録もありません。"));
+    wrap.append(blank);
+    return wrap;
   }
-
-  const head = element("div", "day-head day-head--compact");
-  const copy = element("div");
-  copy.append(
-    element("span", "eyebrow eyebrow--cyan", `DAY / ${formatJapaneseDate(state.selectedDate)}`),
-    element("h2", "day-title", primary?.title || primary?.role || "登録済みセッションなし")
-  );
-  const strength = intensityCard(intensity);
-  head.append(copy, strength);
-  wrap.append(head);
-
-  wrap.append(renderDayMenuSections(context, sessions));
-
-  const stop = sessions.map(item => item.stopCondition).filter(Boolean).join(" / ");
-  if (stop) {
-    const note = element("div", "stop-note");
-    note.append(element("strong", "", "終了基準"), element("span", "", stop));
-    wrap.append(note);
-  }
-
+  sessions.forEach(s => {
+    const rest = isRestDay(s);
+    const live = planLines(s.bridge);
+    const rows = live.length ? live : planLines(s.notes);
+    const items = (context.menuItems || []).filter(item => item.sessionId === s.sessionId);
+    const focus = element("section", "field-focus");
+    focus.dataset.rest = String(rest);
+    const cap = element("div", "field-cap");
+    cap.append(element("span", "field-stamp", stamp),
+      element("span", "field-badge", rest ? "REST" : ["計画", loadLabel(s), Number(s.plannedDurationMin) > 0 && "約" + s.plannedDurationMin + "分"].filter(Boolean).join(" · ")));
+    focus.append(cap, element("h2", "", rest ? (s.title?.includes("完全休養") ? s.title : "完全休養") : s.title || s.role || "練習計画"));
+    if (rest) {
+      if (s.purpose) focus.append(element("p", "", s.purpose));
+      if (s.notes && !rows.length && s.migrationStatus === "NATIVE") fieldNote(focus, "方針", s.notes);
+      if (items.length || rows.length) fieldNote(focus, "要確認", "休養日と明細が重複しています。", "field-stop");
+      wrap.append(focus);
+      return;
+    }
+    if (s.mainAdaptation && s.mainAdaptation !== s.title) fieldNote(focus, "主目的", s.mainAdaptation);
+    fieldNote(focus, "目安", s.purpose);
+    fieldNote(focus, "意識", s.cue, "field-cue");
+    wrap.append(focus);
+    fieldNote(wrap, "終了基準", s.stopCondition, "field-stop");
+    fieldNote(wrap, "実施条件", s.requirements);
+    if (rows.length && !items.length) {
+      const list = element("ol", "field-steps");
+      rows.forEach(([title, dose, pause], index) => {
+        const li = element("li");
+        const id = title.trim().match(/^(EX\d{2,4})\b/i)?.[1]?.toUpperCase();
+        const link = element(id ? "button" : "strong", "field-title", hideExerciseMasterIds(title));
+        if (id) {
+          link.type = "button";
+          link.setAttribute("aria-label", link.textContent + "の種目解説");
+          link.addEventListener("click", () => runUiAction(link, "種目詳細を読み込み中", () => openExerciseDetail(id)).catch(showFatalError));
+        }
+        li.append(element("span", "field-index", pad(index + 1)), link, element("span", "field-dose", dose),
+          element("span", "field-pause", pause && !/^[-—―]$/.test(pause) ? pause.replace(/^(?:休息|レスト)\s*/, "") : ""));
+        list.append(li);
+      });
+      wrap.append(element("h3", "field-heading", "実施順　 /　量・強度　 /　休息"), list);
+    } else if (!items.length && String(s.notes || "").includes("｜") && String(s.notes).includes("\n")) {
+      fieldNote(wrap, "計画原文", s.notes);
+    } else {
+      wrap.append(renderDayMenuSections({ ...context, menuItems: items }, [s]));
+    }
+    if (rows.length) fieldNote(wrap, "次の判断", live.length ? s.notes : s.bridge);
+  });
   return wrap;
 }
 
@@ -376,7 +405,7 @@ function renderDayMenuSections(context, sessions) {
   const panel = element("section", "day-menu");
   const heading = element("div", "day-menu__heading");
   heading.append(
-    element("span", "eyebrow", "TODAY'S MENU"),
+    element("span", "eyebrow", "PROGRAM"),
     element("h3", "", "その日の練習内容")
   );
   panel.append(heading);
@@ -1293,66 +1322,39 @@ function sessionDoseText(session) {
   ].filter(Boolean).join(" / ");
 }
 
+function slotType(sessions) {
+  return !sessions.length ? "empty" : sessions.every(isRestDay) ? "rest" :
+    sessions.some(isRestDay) ? "conflict" : "plan";
+}
+
+function slotTitle(sessions) {
+  return ({ empty: "未登録", rest: "完全休養", conflict: "休養と練習が重複" })[slotType(sessions)] ||
+    sessions.map(s => s.title || s.mainAdaptation || s.role || "計画").join(" ／ ");
+}
+
 function renderWeekView() {
   const wrap = element("div", "week-view");
   wrap.append(renderPeriodNavigator("week"));
   const start = startOfWeek(state.selectedDate || state.today);
   const dates = Array.from({ length: 7 }, (_, index) => addDays(start, index));
-  const header = sectionHeader("今週のトレーニング", `${formatJapaneseDate(dates[0])} – ${formatJapaneseDate(dates[6])}`);
-  const scores = dates.map(date => daySessions(date).map(sessionIntensity).filter(value => value !== null)).flat();
-  const average = scores.length ? (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1) : "—";
-  header.append(pill(`週平均 ${average}/10`, true));
+  const groups = dates.map(daySessions);
+  const count = kind => groups.filter(g => slotType(g) === kind).length;
+  const header = sectionHeader(start.slice(0, 4) + "年 " + formatShortDate(start) + " – " + formatShortDate(dates[6]),
+    ["練習 " + count("plan") + "日", "休養 " + count("rest") + "日", "未登録 " + count("empty") + "日",
+      count("conflict") && "要確認 " + count("conflict") + "日"].filter(Boolean).join("　"));
   wrap.append(header);
-
-  const list = element("div", "week-list");
-  dates.forEach(date => {
-    const sessions = daySessions(date);
-    const primary = sessions[0] || null;
-    const score = sessionIntensity(primary);
-    const card = element("button", "week-day");
+  const list = element("div", "field-week");
+  dates.forEach((date, i) => {
+    const sessions = groups[i];
+    const card = element("button", "field-day");
     card.type = "button";
-    card.dataset.today = String(date === state.today);
-
-    const top = element("div", "week-day__top");
-    top.append(
-      element("span", "week-day__date", `${weekdayName(date)} ${date.slice(5).replace("-", "/")}`),
-      element("span", "week-day__role", compactTrainingLabel(primary)),
-      intensityMini(score)
-    );
-    card.append(top);
-
-    const title = primary?.title || primary?.role || "予定なし";
-    card.append(element("strong", "week-day__body", title));
-
-    const details = sessionOutline(primary);
-    if (details.length) {
-      const detailList = element("ul", "week-day__details");
-      details.forEach(item => detailList.append(element("li", "", item)));
-      card.append(detailList);
-    }
-
-    if (primary?.purpose) {
-      const intent = element("p", "week-day__intent");
-      intent.append(element("span", "", "目的"), document.createTextNode(` ${hideExerciseMasterIds(primary.purpose)}`));
-      card.append(intent);
-    }
-    if (primary?.cue) {
-      const cue = element("p", "week-day__cue");
-      cue.append(element("span", "", "キュー"), document.createTextNode(` ${hideExerciseMasterIds(primary.cue)}`));
-      card.append(cue);
-    }
-    if (primary?.requirements) {
-      const requirements = element("p", "week-day__requirements");
-      requirements.append(element("span", "", "条件"), document.createTextNode(` ${hideExerciseMasterIds(primary.requirements)}`));
-      card.append(requirements);
-    }
-    if (primary?.stopCondition) {
-      const stop = element("p", "week-day__stop");
-      stop.append(element("span", "", "終了基準"), document.createTextNode(` ${hideExerciseMasterIds(primary.stopCondition)}`));
-      card.append(stop);
-    }
-
-    card.addEventListener("click", () => runUiAction(card, "日別データを読み込み中", () => loadDayContext(date, { motion: true })).catch(showFatalError));
+    card.dataset.type = slotType(sessions);
+    if (date === state.today) card.setAttribute("aria-current", "date");
+    card.append(element("span", "", formatShortDate(date) + " " + weekdayName(date)),
+      element("strong", "", slotTitle(sessions)), element("span", "", card.dataset.type === "plan" ?
+        sessions.map(loadLabel).filter(Boolean).join(" / ") : "›"));
+    card.addEventListener("click", () => runUiAction(card, "日別データを読み込み中",
+      () => loadDayContext(date, { motion: true })).catch(showFatalError));
     list.append(card);
   });
   wrap.append(list);
@@ -1377,18 +1379,15 @@ function renderMonthView() {
     const date = `${year}-${pad(month)}-${pad(day)}`;
     const sessions = daySessions(date);
     const primary = sessions[0] || null;
-    const score = sessionIntensity(primary);
     const cell = element("button", "month-day");
     cell.type = "button";
     cell.dataset.today = String(date === state.today);
+    cell.dataset.type = slotType(sessions);
+    cell.setAttribute("aria-label", formatJapaneseDate(date) + " " + slotTitle(sessions));
     cell.append(element("span", "month-day__number", String(day)));
-    if (score !== null) cell.append(intensityMini(score));
-    if (primary) {
-      cell.append(
-        element("span", "month-day__role", compactTrainingLabel(primary)),
-        element("span", "month-day__main", monthMainText(primary))
-      );
-    }
+    const tag = ({ empty: "—", rest: "休", conflict: "！" })[cell.dataset.type] ||
+      ({ HIGH: "高", MEDIUM: "中", LOW: "低", MAX: "最大", RECOVERY: "回復" })[primary?.intensity] || "計画";
+    cell.append(element("span", "field-tag", tag), element("span", "month-day__main", slotTitle(sessions)));
     cell.addEventListener("click", () => runUiAction(cell, "日別データを読み込み中", () => loadDayContext(date, { motion: true })).catch(showFatalError));
     grid.append(cell);
   }
@@ -1463,6 +1462,9 @@ async function ensureSessionsForRange(start, end, { force = false } = {}) {
     "ASC",
     100
   );
+  for (const key of state.dayCache.keys()) {
+    if (key >= start && key <= end) state.dayCache.delete(key);
+  }
   replaceSessionsForRange(start, end, result.records || []);
   state.loadedSessionRanges.add(rangeKey);
   setConnection("ready", "最新データ");
@@ -1633,17 +1635,8 @@ function combinedHistoryItems() {
 
 function isExplicitCompletedRest(session, executionDates) {
   const date = dateOnly(session?.sessionDate);
-  if (!date || date >= state.today || executionDates.has(date)) return false;
-  const role = String(session.role || "").toUpperCase();
-  const title = String(session.title || "");
-  const intensity = String(session.intensity || "").toUpperCase();
-  const requirements = String(session.requirements || "");
-  if (/ACTIVE[\s_-]*REST/.test(role) || /アクティブレスト/.test(title)) return false;
-  return role === "REST"
-    || role === "COMPLETE REST"
-    || intensity === "REST"
-    || /noTraining\s*=\s*true/i.test(requirements)
-    || /完全(?:レスト|休養)/.test(`${title} ${session.bridge || ""}`);
+  if (!state.executionWindowComplete || !date || date >= state.today || executionDates.has(date)) return false;
+  return isVisibleSession(session) && isRestDay(session);
 }
 
 function renderExercises() {
@@ -2023,13 +2016,13 @@ function metaItem(label, value) {
 }
 
 function daySessions(date) {
-  return state.sessions.filter(session => dateOnly(session.sessionDate) === date && session.planStatus !== "ARCHIVED");
+  return state.sessions.filter(session => dateOnly(session.sessionDate) === date && isVisibleSession(session));
 }
 
 function isCompetitionSession(session) {
   if (!session || ["ARCHIVED", "CANCELLED"].includes(String(session.planStatus || "").toUpperCase())) return false;
   const role = String(session.role || "").toUpperCase();
-  if (/PRE[\s_-]*COMPETITION|SIMULATION|TAPER/.test(role)) return false;
+  if (/PRE[\s_-]*COMPETITION|SIMULATION|TAPER|COMPETITION[\s_-]+TRANSFER/.test(role)) return false;
   return session.mainAdaptation === "COMPETITION_EXPRESSION"
     || /(?:^|[\s/|])COMPETITION(?:$|[\s/|])/.test(role);
 }

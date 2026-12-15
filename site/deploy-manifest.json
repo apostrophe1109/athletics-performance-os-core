@@ -1,14 +1,24 @@
 {
   "system": "Athletics Performance OS",
-  "deploymentId": "SITEDEPLOY_ab84e99cb16c443b9fca2baf0589ab23",
-  "generatedAt": "2026-10-20T02:59:05.286Z",
-  "baseCommitSha": "e601972370ac0bd86a47b68243798e1a56e4393f",
-  "changeReason": "山下祐樹が2026-10-20 11:58 JSTに『上記2点を承認』と明示承認したAのView誤表示4点修正。承認前後のsource hash・9パッチ・687バイト増が同一と再確認。競技正本・他のsiteファイル・通信・依存・権限を変更しない。",
+  "deploymentId": "SITEDEPLOY_7d10d848af844c229339026309d503c6",
+  "generatedAt": "2026-12-15T17:44:05.626Z",
+  "baseCommitSha": "a2901cfd42b49a90a85d008789fca47b4673213e",
+  "changeReason": "日別の練習量と休息、週・月の休養区分、スマートフォンの表示と初期読み込みを改善。",
   "files": [
     {
       "path": "site/app.js",
       "operation": "UPSERT",
-      "contentHash": "2121d243e2d5e09a1fd8f59e7ccd1b46ba1f56d45f4275e304f98eaf58c62b46"
+      "contentHash": "4fad60d99ad5307494b7f7992349b2d8a1e7bf42a7640cb1ad82e99cbcd4b6b8"
+    },
+    {
+      "path": "site/styles.css",
+      "operation": "UPSERT",
+      "contentHash": "a74f6997bcb8dabaa35a499e977238377a79f5630dabc4c6de536ee9ef2aba3c"
+    },
+    {
+      "path": "site/index.html",
+      "operation": "UPSERT",
+      "contentHash": "c7c5101d381f5c210b7c9ba7c505090131d3335f2e478eb1876f22c22ca6d4c9"
     }
   ]
 }

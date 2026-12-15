@@ -962,6 +962,84 @@ body[data-auth-state="ready"] .topbar-actions { opacity: 1; transition: opacity 
 
 
 
+/* Field view */
+.dashboard,.view-content,.day-view,.week-view,.month-view,.training-shell,.secondary-workspace { min-width:0; grid-template-columns:minmax(0,1fr); overflow-wrap:anywhere }
+.dashboard { font-variant-numeric:tabular-nums; --motion-fast:160ms; --motion-base:200ms; --motion-slow:235ms }
+.dashboard[data-motion=true]::before,.dashboard[data-motion=true] .training-shell { animation:none }
+.dashboard[data-motion=true] .day-menu-row { animation-delay:0ms!important }
+.topbar { gap:12px; padding-block:calc(6px + env(safe-area-inset-top)) 6px }
+.topbar h1 { font-size:clamp(1rem,3.2vw,1.4rem); line-height:1.24; max-width:none }
+.topbar-actions { flex-shrink:0 }
+.connection { white-space:normal; max-width:8em }
+.refresh-button { width:44px; height:44px }
+.training-shell,.secondary-workspace { background:var(--surface); box-shadow:none; border-radius:18px }
+.view-tabs { padding:0; gap:0 }
+.view-tab,.view-tab[data-active=true] { min-height:48px; font-size:.92rem; border:0; background:none; border-radius:0 }
+.view-tab[data-active=true] { color:var(--accent); box-shadow:inset 0 -2px var(--accent) }
+.view-content { padding:12px clamp(12px,2.8vw,28px) 20px }
+.day-view,.week-view,.month-view { min-height:0; gap:14px }
+.period-nav { grid-template-columns:1fr 1fr 1fr }
+.period-nav button { font-size:.85rem; line-height:1.25; border-radius:10px; min-height:44px; padding:6px }
+.field-focus { padding:clamp(16px,2.5vw,24px); border-radius:14px; background:linear-gradient(113deg,#113848 0%,#102633 80%); position:relative; isolation:isolate; overflow:hidden }
+.field-focus::before { content:""; position:absolute; z-index:-1; inset:0 0 0 60%; opacity:.15; background:repeating-linear-gradient(116deg,transparent 0 14px,#54e0f0 15px 16px,transparent 17px 25px); mask-image:linear-gradient(225deg,#000,transparent 55%) }
+.field-focus[data-rest=true] { background:linear-gradient(110deg,#183631,#0a2026) }
+.field-focus h2 { margin:10px 0; font-size:clamp(1.42rem,4.8vw,2.18rem); line-height:1.34; letter-spacing:-.015em; text-wrap:pretty }
+.field-focus p,.field-goal p { font-size:.9rem; line-height:1.6; margin:0 }
+.field-cap { display:flex; gap:8px; flex-wrap:wrap; justify-content:space-between; align-items:center; line-height:1.4 }
+.field-stamp,.field-badge { font-size:.8rem; font-weight:700; color:var(--accent) }
+.field-badge { color:var(--accent-2) }
+.field-note { display:grid; grid-template-columns:4.6em minmax(0,1fr); gap:6px; align-items:baseline; font-size:.925rem; line-height:1.64; white-space:pre-wrap }
+.field-note strong { color:#b1cdd8; font-size:.81rem; letter-spacing:.025em }
+.field-focus .field-note { grid-template-columns:3.2em minmax(0,1fr); margin-top:6px }
+.field-cue strong,.field-cue { color:var(--accent-2) }
+.field-stop { border-left:3px solid #ff967b; padding:9px 12px; border-radius:0 8px 8px 0; background:rgba(249,112,94,.08) }
+.field-stop strong { color:#ffb29f }
+.field-heading { margin:4px 0 -8px; font-size:.82rem; color:var(--accent); font-weight:700 }
+.field-steps { margin:0; padding:0; list-style:none; border-top:1px solid var(--line) }
+.field-steps li { display:grid; align-items:baseline; grid-template-columns:2em minmax(0,1fr) minmax(0,1.1fr) minmax(0,.42fr); gap:4px 10px; padding:13px 0; border-bottom:1px solid var(--line); line-height:1.55 }
+.field-index { font-size:.79rem; font-weight:800; color:var(--accent); letter-spacing:.06em }
+.field-title { font-size:1rem; font-weight:750; text-align:left; color:var(--text); background:none; border:none; padding:0; line-height:inherit; overflow-wrap:anywhere }
+button.field-title { cursor:pointer; text-decoration:underline; text-decoration-color:#5795a8; text-underline-offset:.3em; position:relative }
+button.field-title::after { content:""; position:absolute; inset:-9px 0 }
+.field-dose { font-size:.95rem; color:#cee1ec }
+.field-pause { font-size:.85rem; color:#b0c9d3 }
+.field-goal { padding:16px; border-top:1px solid var(--line); background:rgba(255,255,255,.02) }
+.field-goal p { margin-bottom:9px; font-size:.85rem }
+.field-goal .meta-item { padding:5px; background:none; border:none }
+.field-goal .meta-item span { font-size:.76rem; color:#adbfcb }
+.field-goal .meta-item strong { font-size:1rem }
+.field-week { display:grid; gap:6px }
+.field-day { width:100%; display:grid; grid-template-columns:5em minmax(0,1fr) minmax(3.4em,auto); text-align:left; align-items:center; gap:6px; line-height:1.5; background:var(--surface-2); color:var(--text); border:1px solid transparent; border-radius:10px; padding:14px 10px; cursor:pointer; font-size:.9rem }
+.field-day span { font-size:.8rem; color:#b8d5e1 }
+.field-day span:last-child { text-align:right; color:var(--accent) }
+.field-day[aria-current] { border-color:var(--accent) }
+[data-type=rest] strong,[data-type=rest] .field-tag { color:var(--accent-2) }
+[data-type=conflict] strong,[data-type=conflict] .field-tag { color:var(--warning) }
+[data-type=empty] { color:var(--muted); background:none }
+.section-note { font-size:.85rem; line-height:1.6; color:#b0c9d3 }
+.month-label,.month-day__number { font-size:.85rem; color:#d7e7ef }
+.month-day { min-width:0; min-height:95px; text-align:center }
+.field-tag { font-size:.74rem; color:var(--accent); font-weight:750 }
+.month-day__main { font-size:.78rem }
+:focus-visible { outline:2px solid var(--accent); outline-offset:-2px }
+@media (max-width:720px) {
+ .field-steps li { grid-template-columns:1.6em minmax(0,1fr); gap:3px 5px }
+ .field-dose,.field-pause { grid-column:2 }
+ .field-pause:not(:empty)::before { content:"休息　"; color:var(--muted) }
+ .field-pause:empty { display:none }
+ .month-day__main { display:none }
+ .month-day { min-height:65px; padding:4px 1px }
+ .topbar h1 { font-size:1rem }
+ .connection { max-width:6.5em; gap:5px; font-size:.72rem }
+ .secondary-tab { font-size:.78rem; line-height:1.4 }
+ .field-goal .meta-item { padding:0 }
+ .field-goal .meta-item strong { font-size:.9rem }
+ .field-day { grid-template-columns:4.4em minmax(0,1fr) 3.8em; padding:12px 6px }
+ .day-menu-detail__section p,.day-menu-detail__steps,.day-menu-row__dose { font-size:.82rem }
+ .day-menu-row__copy strong { font-size:.94rem }
+ .topbar { padding-inline:max(12px,env(safe-area-inset-left)) max(12px,env(safe-area-inset-right)) }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     scroll-behavior: auto !important;
