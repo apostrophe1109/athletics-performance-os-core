@@ -553,6 +553,17 @@ function APOS_getTrainingContext_(request) {
     payloadBudgetBytes: APOS_CONFIG.CONTEXT_PAYLOAD_BUDGET_BYTES,
     writePerformed: false
   };
+  // Surface limits applied before the final byte-budget pass.
+  var sections = {recentExecutions:'recentHistory.executions',recentReviews:'recentHistory.reviews',recentMeasurements:'recentHistory.measurements'};
+  Object.keys(response.counts).forEach(function(key) {
+    var path = sections[key] || key;
+    var entry = APOS_contextTarget_(response, path);
+    var rows = entry.obj && entry.obj[entry.key];
+    if (Array.isArray(rows) && rows.length < response.counts[key]) {
+      response.truncated = true;
+      response.omittedSections.push(path + ':initialLimit');
+    }
+  });
   return APOS_enforceContextBudget_(response);
 }
 
@@ -609,7 +620,7 @@ function APOS_detectOperationalConflicts_(context) {
   });
   var nonRestSessions = context.sessions.filter(function(session) {
     var role = String(session.role || '').toUpperCase();
-    return ['REST', 'COMPLETE_REST', 'ACTIVE_REST'].indexOf(role) === -1 && session.planStatus !== 'ARCHIVED';
+    return ['REST', 'COMPLETE_REST', 'COMPLETE REST', '完全休養', 'ACTIVE_REST'].indexOf(role.trim()) === -1 && session.planStatus !== 'ARCHIVED';
   });
   if (restWeekdays.indexOf(weekday) !== -1 && nonRestSessions.length && !hasScheduleException) {
     conflicts.push(APOS_conflict_('REST_DAY_WITH_TRAINING', date, '固定REST曜日に通常トレーニングが登録されています。', ['TDR002'], nonRestSessions.map(function(row) { return row.sessionId; })));
@@ -646,9 +657,30 @@ function APOS_detectOperationalConflicts_(context) {
       var reps = item.reps === null || item.reps === undefined || item.reps === '' ? 1 : Number(item.reps);
       return total + (isFinite(sets) && isFinite(reps) ? sets * reps : 0);
     }, 0);
+    // A structured menu takes precedence over a three-column daily prescription.
+    var bridgeIds = [], reviewIds = [];
+    context.sessions.forEach(function(session) {
+      if (['ARCHIVED', 'CANCELLED'].indexOf(session.planStatus) !== -1 || !session.sessionId) return;
+      if (context.menuItems.some(function(item) { return item.sessionId === session.sessionId; })) return;
+      String(session.bridge || '').split(/\r?\n/).forEach(function(line) {
+        var row = line.split('｜');
+        if (row.length !== 3) return;
+        var id = row[0].trim().split(/\s+/)[0];
+        if (fullApproachIds.indexOf(id) === -1 && (row[0] + row[1]).indexOf('全助走トリプル') === -1) return;
+        var dose = row[1].trim();
+        var cap = dose.match(/^(?:模擬の全助走トリプルは条件達成時に)?最大([0-9]+)本(?:[・。]|$)/);
+        if (!cap || (dose.match(/[0-9]+本/g) || []).length !== 1 || /セット|[×*]/.test(dose)) {
+          reviewIds.push(session.sessionId);
+          return;
+        }
+        plannedCount += Number(cap[1]);
+        bridgeIds.push(session.sessionId);
+      });
+    });
+    if (reviewIds.length) conflicts.push(APOS_conflict_('FULL_APPROACH_COUNT_REVIEW', date, '日別の全助走トリプル本数を要確認。', [fullApproachRule.ruleId], reviewIds));
     var limitConfig = APOS_parseJsonSafe_(fullApproachRule.valueJson) || {};
     var normalMax = Number(limitConfig.normalMax || 4);
-    if (plannedCount > normalMax) conflicts.push(APOS_conflict_('FULL_APPROACH_VOLUME_EXCEEDS_LIMIT', date, '全助走トリプルの予定本数が上限候補を超えています。', [fullApproachRule.ruleId], context.menuItems.map(function(row) { return row.menuItemId; }), { plannedCount: plannedCount, normalMax: normalMax }));
+    if (plannedCount > normalMax) conflicts.push(APOS_conflict_('FULL_APPROACH_VOLUME_EXCEEDS_LIMIT', date, '全助走トリプルの予定本数が上限候補を超えています。', [fullApproachRule.ruleId], context.menuItems.map(function(row) { return row.menuItemId; }).concat(bridgeIds), { plannedCount: plannedCount, normalMax: normalMax }));
   }
 
   APOS_detectTaperConflict_(context, conflicts);

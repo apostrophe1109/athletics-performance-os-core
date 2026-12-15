@@ -1,19 +1,14 @@
 {
   "system": "Athletics Performance OS",
-  "deploymentId": "SITEDEPLOY_1002bac23425450b94aafa919e5363d2",
-  "generatedAt": "2026-10-20T01:59:02.135Z",
-  "baseCommitSha": "c2ea3ef5e3f554cba2fff294f4484afb51d2eb54",
-  "changeReason": "2026-10-20山下祐樹が明示承認したAPOS重い書込みの小分け・Read-back運用規則を反映する",
+  "deploymentId": "SITEDEPLOY_301549e754244177890421bd0c701b19",
+  "generatedAt": "2026-12-15T17:45:05.150Z",
+  "baseCommitSha": "4e1b6fd35215086ebe822b7ab6fa27eb6064c466",
+  "changeReason": "練習規則の省略、固定休養の照合と全助走上限の確認を改善。",
   "files": [
     {
-      "path": "system/runtime-policy.json",
+      "path": "system/apps-script/Code.gs",
       "operation": "UPSERT",
-      "contentHash": "edd62f99a173bc742451e685bb3505df4ecb804e9078b022a3105e12f16d10a2"
-    },
-    {
-      "path": "system/plugin/athletics-performance-os/skills/apos-training-data/SKILL.md",
-      "operation": "UPSERT",
-      "contentHash": "7d9ab2df8df42fe57b4b756b4a99b7be6cc4da63a577e16d6237af99bbf2ec76"
+      "contentHash": "afaeb42f6579b61d0a6c249e0aa0334aaf022f33a4c442108a15b073c49ebd20"
     }
   ]
 }
