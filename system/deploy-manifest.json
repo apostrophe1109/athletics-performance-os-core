@@ -1,14 +1,14 @@
 {
   "system": "Athletics Performance OS",
-  "deploymentId": "SITEDEPLOY_301549e754244177890421bd0c701b19",
-  "generatedAt": "2026-12-15T17:45:05.150Z",
-  "baseCommitSha": "4e1b6fd35215086ebe822b7ab6fa27eb6064c466",
-  "changeReason": "練習規則の省略、固定休養の照合と全助走上限の確認を改善。",
+  "deploymentId": "SITEDEPLOY_ca2633c6fc954ec68611817687460b30",
+  "generatedAt": "2026-12-15T17:55:37.358Z",
+  "baseCommitSha": "7c048dc82060c75bbff00f8c318c77202e5b0fce",
+  "changeReason": "APOS 本体の配備直前に稼働版・編集内容と対象版を再照合し、他ファイルと新バージョンを検証。",
   "files": [
     {
-      "path": "system/apps-script/Code.gs",
+      "path": "system/deploy_apps_script.py",
       "operation": "UPSERT",
-      "contentHash": "afaeb42f6579b61d0a6c249e0aa0334aaf022f33a4c442108a15b073c49ebd20"
+      "contentHash": "dbeaa3995af7bf510077d5c8bb3732ad56e3d185984cea6ee8ae6a60e2145de6"
     }
   ]
 }

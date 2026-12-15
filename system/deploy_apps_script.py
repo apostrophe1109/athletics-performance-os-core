@@ -358,7 +358,30 @@ def main():
     if target is None:
         raise RuntimeError(f"SERVER_JS file '{code_file_name}' was not found; refusing to overwrite project")
 
+    # The approved base must still be both the editor HEAD and the served version.
+    base_hash = required("APOS_CHECKED_BASE")
+    if sha256_text(target["source"]) != base_hash or expected_source_sha256 != required("APOS_CHECKED_TARGET"):
+        raise RuntimeError("SOURCE_CHANGED_SINCE_PREFLIGHT")
+    def snapshot(items):
+        rows = {(f["name"], f["type"]): sha256_text(f["source"]) for f in items}
+        if len(rows) != len(items):
+            raise RuntimeError("PROJECT_FILES_AMBIGUOUS")
+        return rows
+    project_url = f"{SCRIPT_API}/projects/{urllib.parse.quote(script_id)}"
+    deployment_url = f"{project_url}/deployments/{urllib.parse.quote(deployment_id)}"
+    checked = http_json(deployment_url, token=token)
+    checked_cfg = checked.get("deploymentConfig") or {}
+    served = checked_cfg.get("versionNumber")
+    if (checked.get("deploymentId") != deployment_id or checked_cfg.get("scriptId") != script_id
+            or type(served) is not int or str(served) != required("APOS_CHECKED_VERSION")
+            or not checked_cfg.get("manifestFileName")):
+        raise RuntimeError("DEPLOYMENT_CHANGED_SINCE_PREFLIGHT")
+    active = http_json(f"{project_url}/content?versionNumber={served}", token=token)["files"]
+    before = snapshot(files)
+    if snapshot(active) != before or snapshot(http_json(f"{project_url}/content", token=token)["files"]) != before:
+        raise RuntimeError("PROJECT_UNPUBLISHED_OR_CONCURRENT_EDITS")
     target["source"] = source
+    expected_files = snapshot(files)
 
     # projects.updateContent replaces the whole project, so preserve every current file.
     http_json(
@@ -398,6 +421,8 @@ def main():
     if manifest_key not in readback_file_keys:
         raise RuntimeError("MANIFEST_PRESERVED failed: appsscript/JSON manifest is missing after update")
 
+    if snapshot(readback_files) != expected_files:
+        raise RuntimeError("UNEXPECTED_PROJECT_FILE_CHANGE")
     version = http_json(
         f"{SCRIPT_API}/projects/{urllib.parse.quote(script_id)}/versions",
         method="POST",
@@ -424,6 +449,11 @@ def main():
     if current_deployment.get("deploymentId") != deployment_id:
         raise RuntimeError("Existing deployment read-back returned an unexpected deploymentId; refusing to update")
     cfg = current_deployment.get("deploymentConfig") or {}
+    if cfg != checked_cfg:
+        raise RuntimeError("DEPLOYMENT_CHANGED_BEFORE_SWITCH")
+    created = http_json(f"{project_url}/content?versionNumber={version_number}", token=token)["files"]
+    if snapshot(created) != expected_files:
+        raise RuntimeError("VERSION_SOURCE_MISMATCH")
     manifest_name = cfg.get("manifestFileName")
     if not isinstance(manifest_name, str) or not manifest_name:
         raise RuntimeError("Existing deployment did not contain manifestFileName; refusing to update")
@@ -477,8 +507,7 @@ def main():
     print(json.dumps({
         "success": True,
         "status": "VERIFIED",
-        "scriptId": script_id,
-        "deploymentId": deployment_id,
+        "versionSourceVerified": True,
         "versionNumber": version_number,
         "codeFileName": code_file_name,
         "expectedSourceSha256": expected_source_sha256,
