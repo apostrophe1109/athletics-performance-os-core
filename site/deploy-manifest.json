@@ -1,24 +1,19 @@
 {
   "system": "Athletics Performance OS",
-  "deploymentId": "SITEDEPLOY_7d10d848af844c229339026309d503c6",
-  "generatedAt": "2026-12-15T17:44:05.626Z",
-  "baseCommitSha": "a2901cfd42b49a90a85d008789fca47b4673213e",
-  "changeReason": "日別の練習量と休息、週・月の休養区分、スマートフォンの表示と初期読み込みを改善。",
+  "deploymentId": "SITEDEPLOY_c42eed9d2d13450ba98badc308c238f1",
+  "generatedAt": "2026-12-15T21:57:14.648Z",
+  "baseCommitSha": "f48fa795f03996b5a47f46c0421b0aba83af77cc",
+  "changeReason": "日付の連続操作時の誤表示、初回取得失敗時の再読み込みと取得中の期限切れ表示、検索入力の維持、日付をまたいだ「今日へ」を修正。",
   "files": [
     {
       "path": "site/app.js",
       "operation": "UPSERT",
-      "contentHash": "4fad60d99ad5307494b7f7992349b2d8a1e7bf42a7640cb1ad82e99cbcd4b6b8"
-    },
-    {
-      "path": "site/styles.css",
-      "operation": "UPSERT",
-      "contentHash": "a74f6997bcb8dabaa35a499e977238377a79f5630dabc4c6de536ee9ef2aba3c"
+      "contentHash": "6c49e5c6ed8a7fe2f8399ba8c369495a7b6b48abefd9691929f6a8c36037ec31"
     },
     {
       "path": "site/index.html",
       "operation": "UPSERT",
-      "contentHash": "c7c5101d381f5c210b7c9ba7c505090131d3335f2e478eb1876f22c22ca6d4c9"
+      "contentHash": "944e5c22aa475397cddc723dfd2258d341b7afb893c8f51cf8a3e3cfc2d447bc"
     }
   ]
 }

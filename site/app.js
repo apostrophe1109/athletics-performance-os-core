@@ -74,41 +74,59 @@ async function boot() {
 
 async function loadDashboardData({ fromLogin = false } = {}) {
   if (!fromLogin) showLoading();
+  state.today = todayInTimezone();
   state.selectedDate = state.today;
   state.viewMode = "day";
-  await loadDayData(state.today, { force: true, render: false });
+  if (!await loadDayData(state.today, { force: true, render: false })) return;
   state.fetchedAt = new Date();
   renderDashboard({ motion: fromLogin });
   setConnection("ready", "今日を表示");
   void loadBackgroundData();
 }
 
-async function loadDayData(date, { force = false, render = true } = {}) {
-  state.selectedDate = date;
-  const cached = state.dayCache.get(date);
-  if (!force && cached) {
-    state.dayContext = cached;
-    if (render) renderDashboard();
-    return cached;
-  }
+// One sequence for the day, week and month views, including cache hits.
+let selectionId = 0;
+let selecting = false;
+let displayFailed = false;
 
-  const result = await records(
-    "sessions",
-    { sessionDate: date, sportProfileId: config.sportProfileId },
-    "sessionDate",
-    "ASC",
-    20
-  );
-  const sessions = (result.records || []).filter(isVisibleSession);
-  replaceSessionsForRange(date, date, sessions);
-  await hydrateExerciseDetailsForIds(exerciseIdsFromSessions(sessions.filter(s => !planLines(s.bridge).length && !isRestDay(s))), { render: false });
-  const context = { sessions, menuItems: [], menuItemsLoaded: false };
-  state.dayCache.set(date, context);
-  state.loadedSessionRanges.add(`${date}|${date}`);
-  state.dayContext = context;
+async function selectPeriod(mode, date, task) {
+  const id = ++selectionId;
+  const current = () => id === selectionId && mode === state.viewMode && date === state.selectedDate;
+  state.viewMode = mode;
+  state.selectedDate = date;
+  selecting = true;
+  displayFailed = false;
+  try {
+    const result = await task(current);
+    return current() ? result : null;
+  } catch (error) {
+    if (current() || error?.code === "WEB_AUTH_REQUIRED") throw error;
+    return null;
+  } finally {
+    if (current()) selecting = false;
+  }
+}
+
+async function loadDayData(date, { force = false, render = true } = {}) {
+  const result = await selectPeriod("day", date, async current => {
+    const cached = state.dayCache.get(date);
+    if (!force && cached) return cached;
+    const page = await records("sessions", { sessionDate: date, sportProfileId: config.sportProfileId }, "sessionDate", "ASC", 20);
+    if (!current()) return null;
+    const sessions = (page.records || []).filter(isVisibleSession);
+    await hydrateExerciseDetailsForIds(exerciseIdsFromSessions(sessions.filter(s => !planLines(s.bridge).length && !isRestDay(s))), { render: false });
+    if (!current()) return null;
+    replaceSessionsForRange(date, date, sessions);
+    const context = { sessions, menuItems: [], menuItemsLoaded: false };
+    state.dayCache.set(date, context);
+    state.loadedSessionRanges.add(date + "|" + date);
+    return context;
+  });
+  if (!result || state.dayCache.get(date) !== result || state.viewMode !== "day" || date !== state.selectedDate || selecting) return null;
+  state.dayContext = result;
   if (render) renderDashboard();
-  void hydrateDayMenuItems(date, sessions);
-  return context;
+  if (!result.menuItemsLoaded) void hydrateDayMenuItems(date, result.sessions);
+  return result;
 }
 
 async function hydrateDayMenuItems(date, sessions) {
@@ -136,6 +154,7 @@ async function hydrateDayMenuItems(date, sessions) {
     }
   } catch (error) {
     context.menuItemsLoaded = false;
+    if (error?.code === "WEB_AUTH_REQUIRED") return showFatalError(error);
     console.warn("menu item intensity load failed", error);
   }
 }
@@ -193,23 +212,13 @@ async function loadBackgroundData({ force = false } = {}) {
 }
 
 async function loadDayContext(date, { force = false, motion = false } = {}) {
-  state.selectedDate = date;
-  state.viewMode = "day";
-  if (!force && state.dayCache.has(date)) {
-    state.dayContext = state.dayCache.get(date);
-    renderDashboard({ motion });
-    setConnection("ready", "キャッシュ表示");
-    return;
-  }
-  setConnection("idle", "日別データ取得中");
-  try {
-    await loadDayData(date, { force, render: false });
-    renderDashboard({ motion });
-    setConnection("ready", "最新データ");
-  } catch (error) {
-    setConnection("error", "取得エラー");
-    throw error;
-  }
+  const cached = !force && state.dayCache.has(date);
+  if (!cached) setConnection("idle", "日別データ取得中");
+  const context = await loadDayData(date, { force, render: false });
+  if (!context || context !== state.dayContext || selecting) return false;
+  renderDashboard({ motion });
+  setConnection("ready", cached ? "キャッシュ表示" : "最新データ");
+  return true;
 }
 
 let activeViewTransition = null;
@@ -220,9 +229,21 @@ function prefersReducedMotion() {
 
 function renderDashboard({ motion = false } = {}) {
   const commit = () => {
+    if (selecting || displayFailed || !state.webSessionToken) return;
     dashboard.dataset.motion = String(motion);
-    dashboard.replaceChildren();
-    dashboard.append(renderTrainingWorkspace(), renderSecondaryWorkspace());
+    const form = dashboard.querySelector(".exercise-search");
+    if (form && state.secondaryView === "exercises" && form.dataset.query === state.exerciseSearchQuery) {
+      // Preserve the input node, selection and unfinished IME composition.
+      const fresh = renderExercises();
+      dashboard.querySelector(".training-shell").replaceWith(renderTrainingWorkspace());
+      dashboard.querySelector(".secondary-panel .section-head").replaceWith(fresh.querySelector(".section-head"));
+      dashboard.querySelector(".exercise-results").replaceWith(fresh.querySelector(".exercise-results"));
+      const submit = form.querySelector(".exercise-search__button");
+      submit.disabled = state.exerciseSearchLoading;
+      submit.textContent = state.exerciseSearchLoading ? "検索中…" : "検索";
+    } else {
+      dashboard.replaceChildren(renderTrainingWorkspace(), renderSecondaryWorkspace());
+    }
     dashboard.setAttribute("aria-busy", "false");
     if (state.webSessionToken) document.body.dataset.authState = "ready";
   };
@@ -290,20 +311,7 @@ function renderViewTabs() {
 }
 
 async function switchViewMode(mode) {
-  state.viewMode = mode;
-  const date = state.selectedDate || state.today;
-  if (mode === "day") {
-    await loadDayContext(date, { motion: true });
-    return;
-  }
-  if (mode === "week") {
-    const start = startOfWeek(date);
-    await ensureSessionsForRange(start, addDays(start, 6));
-  } else if (mode === "month") {
-    const range = monthRange(date);
-    await ensureSessionsForRange(range.start, range.end);
-  }
-  renderDashboard({ motion: true });
+  return showPeriod(mode, state.selectedDate || state.today);
 }
 
 function isVisibleSession(session) {
@@ -511,6 +519,7 @@ async function hydrateExerciseDetailsForIds(ids, { render = true } = {}) {
     api("getRecord", { entity: "exercises", key: id })
       .then(result => result.record || null)
       .catch(error => {
+        if (error?.code === "WEB_AUTH_REQUIRED") throw error;
         console.warn("exercise intensity master load failed", id, error);
         return null;
       })
@@ -1415,59 +1424,40 @@ function renderPeriodNavigator(mode) {
 
 async function navigatePeriod(mode, direction) {
   const current = state.selectedDate || state.today;
-  setConnection("idle", "期間データ取得中");
-  if (mode === "day") {
-    await loadDayContext(addDays(current, direction), { motion: true });
-    return;
-  }
-  if (mode === "week") {
-    state.selectedDate = addDays(current, direction * 7);
-    const start = startOfWeek(state.selectedDate);
-    await ensureSessionsForRange(start, addDays(start, 6));
-  } else {
-    state.selectedDate = addMonths(current, direction);
-    const range = monthRange(state.selectedDate);
-    await ensureSessionsForRange(range.start, range.end);
-  }
-  renderDashboard({ motion: true });
-  setConnection("ready", "最新データ");
+  const date = mode === "month" ? addMonths(current, direction) : addDays(current, direction * (mode === "week" ? 7 : 1));
+  return showPeriod(mode, date);
 }
 
 async function navigateToToday(mode) {
-  state.selectedDate = state.today;
-  if (mode === "day") {
-    await loadDayContext(state.today, { motion: true });
-    return;
-  }
-  if (mode === "week") {
-    const start = startOfWeek(state.today);
-    await ensureSessionsForRange(start, addDays(start, 6));
-  } else {
-    const range = monthRange(state.today);
-    await ensureSessionsForRange(range.start, range.end);
-  }
-  state.viewMode = mode;
-  renderDashboard({ motion: true });
-  setConnection("ready", "最新データ");
+  const today = todayInTimezone();
+  const changed = today !== state.today;
+  state.today = today;
+  return showPeriod(mode, today, { force: changed });
 }
 
-async function ensureSessionsForRange(start, end, { force = false } = {}) {
-  const rangeKey = `${start}|${end}`;
-  if (!force && state.loadedSessionRanges.has(rangeKey)) return;
-  setConnection("idle", "期間データ取得中");
-  const result = await records(
-    "sessions",
-    { sessionDate: { $gte: start, $lte: end }, sportProfileId: config.sportProfileId },
-    "sessionDate",
-    "ASC",
-    100
-  );
-  for (const key of state.dayCache.keys()) {
-    if (key >= start && key <= end) state.dayCache.delete(key);
-  }
-  replaceSessionsForRange(start, end, result.records || []);
-  state.loadedSessionRanges.add(rangeKey);
+async function showPeriod(mode, date, { force = false, motion = true } = {}) {
+  if (mode === "day") return loadDayContext(date, { force, motion });
+  const ready = await selectPeriod(mode, date, async current => {
+    const start = startOfWeek(date);
+    const range = mode === "week" ? { start, end: addDays(start, 6) } : monthRange(date);
+    const key = range.start + "|" + range.end;
+    if (!force && state.loadedSessionRanges.has(key)) return true;
+    setConnection("idle", "期間データ取得中");
+    const result = await records("sessions", {
+      sessionDate: { $gte: range.start, $lte: range.end }, sportProfileId: config.sportProfileId
+    }, "sessionDate", "ASC", 100);
+    if (!current()) return false;
+    for (const day of state.dayCache.keys()) {
+      if (day >= range.start && day <= range.end) state.dayCache.delete(day);
+    }
+    replaceSessionsForRange(range.start, range.end, result.records || []);
+    state.loadedSessionRanges.add(key);
+    return true;
+  });
+  if (!ready || selecting || mode !== state.viewMode || date !== state.selectedDate) return false;
+  renderDashboard({ motion });
   setConnection("ready", "最新データ");
+  return true;
 }
 
 function replaceSessionsForRange(start, end, incoming) {
@@ -1566,6 +1556,9 @@ async function switchSecondaryView(view) {
 
 async function searchExerciseLibrary(query) {
   const normalized = String(query || "").trim();
+  const revision = (state.searchRevision || 0) + 1;
+  state.searchRevision = revision;
+  state.exerciseSearchLoading = false;
   state.exerciseSearchQuery = normalized;
   state.exerciseSearchError = "";
   if (!normalized) {
@@ -1577,13 +1570,17 @@ async function searchExerciseLibrary(query) {
   renderDashboard();
   try {
     const result = await api("searchExercises", { query: normalized, includeArchived: false, limit: 20 });
-    state.exerciseSearchResults = result.results || [];
+    if (revision === state.searchRevision) state.exerciseSearchResults = result.results || [];
   } catch (error) {
+    if (error?.code === "WEB_AUTH_REQUIRED") throw error;
+    if (revision !== state.searchRevision) return;
     state.exerciseSearchResults = [];
     state.exerciseSearchError = error?.message || "検索できませんでした。";
   } finally {
-    state.exerciseSearchLoading = false;
-    renderDashboard();
+    if (revision === state.searchRevision) {
+      state.exerciseSearchLoading = false;
+      renderDashboard();
+    }
   }
 }
 
@@ -1645,6 +1642,7 @@ function renderExercises() {
   panel.append(sectionHeader("種目ライブラリ", state.exerciseSearchLoading ? "検索中" : `${count}件表示`));
 
   const form = element("form", "exercise-search");
+  form.dataset.query = state.exerciseSearchQuery;
   const input = element("input", "exercise-search__input");
   input.type = "search";
   input.value = state.exerciseSearchQuery;
@@ -2076,6 +2074,8 @@ async function verifyWebSession() {
 }
 
 function showLogin(message = "") {
+  ++selectionId;
+  selecting = false;
   dashboard.replaceChildren();
   dashboard.setAttribute("aria-busy", "false");
   document.body.dataset.authState = "login";
@@ -2205,7 +2205,11 @@ function showLogin(message = "") {
       status.textContent = "認証完了。パフォーマンス環境を起動しています";
       button.textContent = "認証完了";
       setConnection("idle", "環境を起動中");
-      await loadDashboardData({ fromLogin: true });
+      try {
+        await loadDashboardData({ fromLogin: true });
+      } catch (loadError) {
+        showFatalError(loadError);
+      }
     } catch (error) {
       if (input.value !== submittedPassword) return;
       if (error?.code === "WEB_AUTH_REQUIRED") {
@@ -2436,20 +2440,12 @@ async function refreshVisibleData() {
   }
   refreshButton.disabled = true;
   setConnection("idle", "更新中");
-  const date = state.selectedDate || state.today;
+  const previousToday = state.today;
+  state.today = todayInTimezone();
+  const date = !state.selectedDate || state.selectedDate === previousToday ? state.today : state.selectedDate;
   try {
-    if (state.viewMode === "day") {
-      state.dayCache.delete(date);
-      await loadDayContext(date, { force: true });
-    } else if (state.viewMode === "week") {
-      const start = startOfWeek(date);
-      await ensureSessionsForRange(start, addDays(start, 6), { force: true });
-      renderDashboard();
-    } else {
-      const range = monthRange(date);
-      await ensureSessionsForRange(range.start, range.end, { force: true });
-      renderDashboard();
-    }
+    if (!await showPeriod(state.viewMode, date, { force: true, motion: false })) return;
+
     state.competitionLoaded = false;
     state.secondaryLoaded = false;
     state.measurementTrendsLoaded = false;
@@ -2477,16 +2473,27 @@ function showLoading() {
 }
 
 function showFatalError(error) {
+  if (error?.code === "WEB_AUTH_REQUIRED") {
+    showLogin("セッションの有効期限が切れました。もう一度認証してください。");
+    return;
+  }
+  displayFailed = true;
+  document.body.dataset.authState = "error";
   console.error(error);
   dashboard.replaceChildren();
   const panel = element("section", "panel panel--wide");
   panel.append(element("h2", "", "表示できませんでした"), element("p", "error", error?.message || "不明なエラーが発生しました。"));
+  const retry = element("button", "period-nav__today", "再読み込み");
+  retry.type = "button";
+  retry.addEventListener("click", () => window.location.reload());
+  panel.append(retry);
   dashboard.append(panel);
   dashboard.setAttribute("aria-busy", "false");
   setConnection("error", "接続エラー");
 }
 
 function setConnection(stateName, label) {
+  if (stateName === "ready" && !state.webSessionToken) return;
   connectionDot.dataset.state = stateName;
   connectionLabel.textContent = label;
 }
