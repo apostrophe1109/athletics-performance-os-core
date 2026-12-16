@@ -1,19 +1,24 @@
 {
   "system": "Athletics Performance OS",
-  "deploymentId": "SITEDEPLOY_c42eed9d2d13450ba98badc308c238f1",
-  "generatedAt": "2026-12-15T21:57:14.648Z",
-  "baseCommitSha": "f48fa795f03996b5a47f46c0421b0aba83af77cc",
-  "changeReason": "日付の連続操作時の誤表示、初回取得失敗時の再読み込みと取得中の期限切れ表示、検索入力の維持、日付をまたいだ「今日へ」を修正。",
+  "deploymentId": "SITEDEPLOY_208ec22b517e4addb4b1c381402679eb",
+  "generatedAt": "2026-12-16T04:35:50.311Z",
+  "baseCommitSha": "16b11b4d7ce767cf97ae5dc1ad0a6900ee797cdc",
+  "changeReason": "APOS閲覧画面を片手で操作できるように改修。週内の日付選択、左右スワイプ、種目ごとの閲覧位置、日付・タブ・種目詳細の動きと読込表示を更新。認証方式、接続先、正本は維持。",
   "files": [
     {
       "path": "site/app.js",
       "operation": "UPSERT",
-      "contentHash": "6c49e5c6ed8a7fe2f8399ba8c369495a7b6b48abefd9691929f6a8c36037ec31"
+      "contentHash": "164dfe492ee954737931cb7b08b1a0376a6fcba1ae26d0a3f59989f635384845"
     },
     {
       "path": "site/index.html",
       "operation": "UPSERT",
-      "contentHash": "944e5c22aa475397cddc723dfd2258d341b7afb893c8f51cf8a3e3cfc2d447bc"
+      "contentHash": "347dabf2ce776c4480eb5ddbedeae7acd84e3b194c418096d26a417a75332904"
+    },
+    {
+      "path": "site/styles.css",
+      "operation": "UPSERT",
+      "contentHash": "5776f546e9fed491621679606552bed73ed6e248d3ef26150b50474c18ece877"
     }
   ]
 }

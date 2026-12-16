@@ -10,12 +10,13 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <title>Athletics Performance OS</title>
-    <link rel="stylesheet" href="./styles.css?v=20261215f">
+    <link rel="stylesheet" href="./styles.css?v=20261216kinetic">
   </head>
   <body>
     <a class="skip-link" href="#dashboard">本文へ移動</a>
     <header class="topbar">
       <div class="topbar-title">
+        <span class="brand" aria-hidden="true">APOS</span>
         <h1 id="site-title">Athletics Performance OS</h1>
       </div>
       <div class="topbar-actions">
@@ -25,7 +26,10 @@
         </div>
         <button id="refresh-button" class="refresh-button" type="button" aria-label="最新データに更新" title="最新データに更新">↻</button>
       </div>
+      <span class="sync-line" aria-hidden="true"></span>
     </header>
+    <span class="sr-only" id="period-status" role="status"></span>
+    <span class="sr-only" id="action-status" role="status"></span>
 
     <main id="dashboard" class="dashboard" aria-busy="true"></main>
 
@@ -44,6 +48,6 @@
       });
     </script>
     <script src="./config.js?v=20260816f"></script>
-    <script type="module" src="./app.js?v=20261216g"></script>
+    <script type="module" src="./app.js?v=20261216kinetic"></script>
   </body>
 </html>

@@ -221,43 +221,132 @@ async function loadDayContext(date, { force = false, motion = false } = {}) {
   return true;
 }
 
-let activeViewTransition = null;
-
+let painted = null;
+let detailRevision = 0;
+const easeOut = "cubic-bezier(.16,.86,.23,1)";
 function prefersReducedMotion() {
   return window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true;
 }
 
+function play(node, frames, duration = 300, delay = 0) {
+  if (!node?.animate || prefersReducedMotion()) return;
+  try {
+    return node.animate(frames, { duration, delay, easing: easeOut, fill: "backwards" });
+  } catch { /* Keep the fully rendered view on older browsers. */ }
+}
+
+function markTabs(nav) {
+  const selected = nav.querySelector("[aria-pressed=true]");
+  nav.dataset.slot = String(Array.from(nav.children).indexOf(selected));
+}
+
+function syncTabs(nav, next) {
+  if (nav.dataset.slot === next.dataset.slot) return;
+  nav.dataset.slot = next.dataset.slot;
+  Array.from(nav.children).forEach((tab, i) => {
+    tab.dataset.active = next.children[i].dataset.active;
+    tab.setAttribute("aria-pressed", tab.dataset.active);
+  });
+}
+
+function revealPeriod(view, old, now) {
+  if (prefersReducedMotion()) return;
+  const levels = ["day", "week", "month"];
+  const change = old ? levels.indexOf(now.mode) - levels.indexOf(old.mode) : 0;
+  const dir = old && !change ? Math.sign(daysBetween(old.date, now.date)) : 0;
+  const start = dir ? "translateX(" + dir * 32 + "px)" : change < 0 ? "scale(.96)" :
+    change > 0 ? "scale(1.035)" : "translateY(14px)";
+  for (const part of view.querySelectorAll(".field-focus,.section-head,.day-view > .field-note,.field-sequence,.day-menu")) {
+    play(part, [{ opacity: .32, transform: start }, { opacity: 1, transform: "none" }], 315);
+  }
+  const stamp = view.querySelector(".date-figure");
+  if (stamp) {
+    const digits = stamp.querySelectorAll("b");
+    digits.forEach((digit, i) => {
+      if (!change && old && old.date.slice(5).replace("-", "")[i] === digit.textContent) return;
+      play(digit, [{ transform: "translateY(" + (dir || 1) * 95 + "%)" }, { transform: "none" }], 345, i * 24);
+    });
+  }
+  const rail = view.querySelector(".date-rail");
+  if (rail && dir && startOfWeek(old.date) === startOfWeek(now.date)) {
+    const delta = daysBetween(now.date, old.date) * 100;
+    play(rail.querySelector(".rail-marker"), [{ transform: "translateX(" + delta + "%)" }, { transform: "none" }], 340);
+  } else if (rail) {
+    play(rail, [{ opacity:.45, transform:start }, { opacity:1, transform:"none" }]);
+  }
+  const rows = view.querySelectorAll(".field-steps li,.day-menu-row,.field-day,button.month-day");
+  rows.forEach((item, i) => {
+    const wave = now.mode === "month" ? ((dir < 0 ? 6 - i % 7 : i % 7) + Math.floor(i / 7)) * 13 : Math.min(i, 6) * 23;
+    play(item, [{ opacity: .22, transform: "translate(" + dir * 14 + "px,10px) scale(.98)" },
+      { opacity: 1, transform: "none" }], 290, wave);
+  });
+}
+
 function renderDashboard({ motion = false } = {}) {
-  const commit = () => {
-    if (selecting || displayFailed || !state.webSessionToken) return;
-    dashboard.dataset.motion = String(motion);
+  if (selecting || displayFailed || !state.webSessionToken) return;
+  const shell = dashboard.querySelector(".training-shell");
+  const old = shell ? painted : null;
+  const now = { date: state.selectedDate, mode: state.viewMode, tab: state.secondaryView };
+  const move = !old || old.date !== now.date || old.mode !== now.mode;
+  const fresh = renderTrainingWorkspace();
+  const other = renderSecondaryWorkspace();
+  markTabs(fresh.querySelector(".view-tabs"));
+  markTabs(other.querySelector(".secondary-tabs"));
+  const proposed = fresh.querySelector(".view-content");
+  proposed.aposSnapshot = proposed.innerHTML;
+  const focus = document.activeElement;
+  const position = focus?.closest(".period-nav,.date-rail");
+  const slot = position ? Array.from(position.querySelectorAll("button")).indexOf(focus) : -1;
+  const pickDay = focus?.closest(".field-day,.month-day");
+  if (!old) {
+    dashboard.replaceChildren(fresh, other);
+  } else {
+    syncTabs(shell.querySelector(".view-tabs"), fresh.querySelector(".view-tabs"));
+    syncTabs(dashboard.querySelector(".secondary-tabs"), other.querySelector(".secondary-tabs"));
+    const update = (selector, source, force = false) => {
+      const live = dashboard.querySelector(selector);
+      const next = source.querySelector(selector);
+      if (force || !live.isEqualNode(next)) live.replaceWith(next);
+    };
+    const former = shell.querySelector(".view-content");
+    if (move || former.aposSnapshot !== proposed.aposSnapshot) {
+      update(".view-content", fresh, true);
+    }
+    update(".field-goal", fresh);
     const form = dashboard.querySelector(".exercise-search");
-    if (form && state.secondaryView === "exercises" && form.dataset.query === state.exerciseSearchQuery) {
-      // Preserve the input node, selection and unfinished IME composition.
-      const fresh = renderExercises();
-      dashboard.querySelector(".training-shell").replaceWith(renderTrainingWorkspace());
-      dashboard.querySelector(".secondary-panel .section-head").replaceWith(fresh.querySelector(".section-head"));
-      dashboard.querySelector(".exercise-results").replaceWith(fresh.querySelector(".exercise-results"));
+    if (form && now.tab === "exercises" && form.dataset.query === state.exerciseSearchQuery) {
+      // Keep the live input, selection and unfinished IME composition.
+      update(".secondary-panel .section-head", other);
+      update(".exercise-results", other);
       const submit = form.querySelector(".exercise-search__button");
       submit.disabled = state.exerciseSearchLoading;
       submit.textContent = state.exerciseSearchLoading ? "検索中…" : "検索";
     } else {
-      dashboard.replaceChildren(renderTrainingWorkspace(), renderSecondaryWorkspace());
+      update(".secondary-content", other, old.tab !== now.tab);
     }
-    dashboard.setAttribute("aria-busy", "false");
-    if (state.webSessionToken) document.body.dataset.authState = "ready";
-  };
-
-  if (motion && typeof document.startViewTransition === "function" && !prefersReducedMotion()) {
-    activeViewTransition?.skipTransition?.();
-    const transition = document.startViewTransition(commit);
-    activeViewTransition = transition;
-    transition.finished.finally(() => {
-      if (activeViewTransition === transition) activeViewTransition = null;
-    });
-    return;
   }
-  commit();
+  painted = now;
+  dashboard.setAttribute("aria-busy", "false");
+  document.body.dataset.authState = "ready";
+  const view = dashboard.querySelector(".view-content");
+  if (move && (motion || !old)) {
+    if (old && shell.getBoundingClientRect().top < 0) window.scrollTo(0, 0);
+    if (pickDay) dashboard.querySelector(".view-tab[data-active=true]")?.focus({preventScroll:true});
+    else if (slot >= 0) {
+      const key = position.classList.contains("date-rail") ? ".date-rail [aria-pressed=true]" : ".period-nav button";
+      view.querySelectorAll(key)[key.startsWith(".date") ? 0 : slot]?.focus({preventScroll:true});
+    }
+    revealPeriod(view, old, now);
+    const announce = document.querySelector("#period-status");
+    if (announce) announce.textContent = view.querySelector(".field-focus h2,.section-head")?.textContent ?
+      (now.mode === "day" ? formatJapaneseDate(now.date) + " " : "") + view.querySelector(".field-focus h2,.section-head").textContent : "";
+  }
+  if (old && old.tab !== now.tab) {
+    const tabs = ["history","exercises","measurements"];
+    const shift = Math.sign(tabs.indexOf(now.tab) - tabs.indexOf(old.tab)) * 22;
+    play(dashboard.querySelector(".secondary-content"), [
+      { opacity:.2, transform:"translateX(" + shift + "px)" }, { opacity:1, transform:"none" }]);
+  }
 }
 
 
@@ -345,16 +434,102 @@ function fieldNote(parent, label, value, mode = "") {
   parent.append(line);
 }
 
+function dateFigure(date, stamp) {
+  const time = element("time", "field-stamp");
+  time.setAttribute("datetime", date);
+  time.setAttribute("aria-label", stamp);
+  const figure = element("span", "date-figure");
+  figure.setAttribute("aria-hidden", "true");
+  const digits = date.slice(5).replace("-", "");
+  Array.from(digits).forEach((n, i) => {
+    if (i === 2) figure.append(element("i", "", "."));
+    figure.append(element("b", "", n));
+  });
+  const meta = element("span", "date-meta");
+  meta.append(element("span", "", date.slice(0,4)), element("strong", "", (date === state.today ? "今日 " : "") + weekdayName(date) + "曜"));
+  time.append(figure, meta);
+  return time;
+}
+
+function dateRail(date) {
+  const nav = element("nav", "date-rail");
+  nav.setAttribute("aria-label", "同じ週の日付を選択");
+  const first = startOfWeek(date);
+  for (let i = 0; i < 7; i++) {
+    const day = addDays(first, i);
+    const button = element("button", "rail-day");
+    button.type = "button";
+    button.setAttribute("aria-label", formatJapaneseDate(day));
+    button.setAttribute("aria-pressed", String(day === date));
+    if (day === state.today) button.setAttribute("aria-current", "date");
+    if (day === date) button.append(element("span", "rail-marker"));
+    button.append(element("span", "", weekdayName(day)), element("strong", "", day.slice(-2)));
+    button.addEventListener("click", () => runUiAction(button, "日別データを読み込み中",
+      () => loadDayContext(day, { motion: true })).catch(showFatalError));
+    nav.append(button);
+  }
+  return nav;
+}
+
+// This cursor only identifies the item being read. It never records completion.
+function stepSequence(list) {
+  const group = element("section", "field-sequence");
+  const bar = element("div", "step-bar");
+  const title = element("h3", "field-heading", "実施順・量・強度・休息");
+  const toggle = element("button", "step-toggle", "1種目ずつ");
+  const prev = element("button", "", "← 前");
+  const next = element("button", "", "次 →");
+  const count = element("span", "step-count");
+  count.setAttribute("role", "status");
+  const controls = element("div", "step-controls");
+  controls.append(prev, count, next);
+  controls.hidden = true;
+  prev.type = next.type = toggle.type = "button";
+  toggle.setAttribute("aria-pressed", "false");
+  let current = -1;
+  function point(index) {
+    const active = index >= 0;
+    const rows = Array.from(list.children);
+    const row = rows[index];
+    if (active && !row) return;
+    if (rows[current]) rows[current].removeAttribute("aria-current");
+    title.hidden = active;
+    controls.hidden = !active;
+    toggle.textContent = active ? "一覧に戻る" : "1種目ずつ";
+    toggle.setAttribute("aria-pressed", String(active));
+    bar.dataset.tracking = String(active);
+    current = index;
+    bar.style.setProperty("--position", String((index + 1) / rows.length));
+    if (!active) {
+      toggle.scrollIntoView({block:"nearest",behavior:"auto"});
+      return;
+    }
+    row.setAttribute("aria-current", "step");
+    prev.disabled = index === 0;
+    next.disabled = index === rows.length - 1;
+    count.textContent = pad(index + 1) + " / " + pad(rows.length);
+    count.setAttribute("aria-label", count.textContent + " " + row.textContent);
+    play(count, [{transform:"translateY(5px)",opacity:.25},{transform:"none",opacity:1}],210);
+    row.scrollIntoView({ block:"center", behavior:prefersReducedMotion() ? "auto" : "smooth" });
+  }
+  toggle.addEventListener("click", () => point(current < 0 ? 0 : -1));
+  prev.addEventListener("click", () => point(current - 1));
+  next.addEventListener("click", () => point(current + 1));
+  bar.append(title, controls, toggle);
+  group.append(bar, list);
+  return group;
+}
+
 function renderDayView() {
   const wrap = element("div", "day-view");
-  wrap.append(renderPeriodNavigator("day"));
+  wrap.append(renderPeriodNavigator("day"), dateRail(state.selectedDate));
   const context = state.dayContext || {};
   const date = state.selectedDate;
   const sessions = (context.sessions || []).filter(s => isVisibleSession(s) && dateOnly(s.sessionDate) === date);
   const stamp = (date === state.today ? "今日　" : "") + date.slice(0, 4) + "年" + formatJapaneseDate(date);
   if (!sessions.length) {
     const blank = element("section", "field-focus");
-    blank.append(element("span", "field-stamp", stamp), element("h2", "", "計画未登録"),
+    blank.append(dateFigure(date, stamp), element("h2", "", "計画未登録"),
       element("p", "", "この日の予定はまだありません。休養日の登録もありません。"));
     wrap.append(blank);
     return wrap;
@@ -367,7 +542,7 @@ function renderDayView() {
     const focus = element("section", "field-focus");
     focus.dataset.rest = String(rest);
     const cap = element("div", "field-cap");
-    cap.append(element("span", "field-stamp", stamp),
+    cap.append(dateFigure(date, stamp),
       element("span", "field-badge", rest ? "REST" : ["計画", loadLabel(s), Number(s.plannedDurationMin) > 0 && "約" + s.plannedDurationMin + "分"].filter(Boolean).join(" · ")));
     focus.append(cap, element("h2", "", rest ? (s.title?.includes("完全休養") ? s.title : "完全休養") : s.title || s.role || "練習計画"));
     if (rest) {
@@ -398,7 +573,7 @@ function renderDayView() {
           element("span", "field-pause", pause && !/^[-—―]$/.test(pause) ? pause.replace(/^(?:休息|レスト)\s*/, "") : ""));
         list.append(li);
       });
-      wrap.append(element("h3", "field-heading", "実施順　 /　量・強度　 /　休息"), list);
+      wrap.append(stepSequence(list));
     } else if (!items.length && String(s.notes || "").includes("｜") && String(s.notes).includes("\n")) {
       fieldNote(wrap, "計画原文", s.notes);
     } else {
@@ -1537,6 +1712,7 @@ function renderSecondaryWorkspace() {
 }
 
 async function switchSecondaryView(view) {
+  ++detailRevision;
   state.secondaryView = view;
   if (view !== "measurements" || state.measurementTrendsLoaded || state.measurementLoading) {
     renderDashboard({ motion: true });
@@ -1555,6 +1731,7 @@ async function switchSecondaryView(view) {
 }
 
 async function searchExerciseLibrary(query) {
+  ++detailRevision;
   const normalized = String(query || "").trim();
   const revision = (state.searchRevision || 0) + 1;
   state.searchRevision = revision;
@@ -1705,22 +1882,23 @@ function exerciseLibraryCard(exercise, matchedFields = []) {
 }
 
 async function openExerciseDetail(exerciseId) {
-  if (!exerciseId) return;
+  if (!exerciseId || selecting) return;
+  const revision = ++detailRevision, period = selectionId;
+  const current = () => revision === detailRevision && period === selectionId && state.webSessionToken && !displayFailed;
   let exercise = state.exerciseDetailCache.get(exerciseId);
   if (!exercise) {
-    state.exerciseDetailLoadingId = exerciseId;
-    setConnection("idle", "種目詳細取得中");
     try {
       const result = await api("getRecord", { entity: "exercises", key: exerciseId });
+      if (!current()) return;
       exercise = result.record || null;
       if (!exercise) throw new Error("種目マスターの詳細を取得できませんでした。");
       state.exerciseDetailCache.set(exerciseId, exercise);
-    } finally {
-      state.exerciseDetailLoadingId = "";
-      setConnection("ready", "最新データ");
+    } catch (error) {
+      if (current() || error?.code === "WEB_AUTH_REQUIRED") throw error;
+      return;
     }
   }
-  showExerciseDetailDialog(exercise);
+  if (current() && !document.querySelector(".exercise-dialog[open]")) showExerciseDetailDialog(exercise);
 }
 
 function showExerciseDetailDialog(exercise) {
@@ -1735,7 +1913,7 @@ function showExerciseDetailDialog(exercise) {
   const close = element("button", "icon-button", "×");
   close.type = "button";
   close.setAttribute("aria-label", "閉じる");
-  close.addEventListener("click", () => dialog.close());
+
   top.append(heading, close);
 
   const summary = element("div", "exercise-detail-summary");
@@ -1757,8 +1935,27 @@ function showExerciseDetailDialog(exercise) {
 
   dialog.append(card);
   document.body.append(dialog);
-  dialog.addEventListener("close", () => dialog.remove());
+  dialog.setAttribute("aria-label", heading.querySelector("h2").textContent);
+  const origin = document.activeElement;
+  let closing = false;
+  const dismiss = () => {
+    if (closing || !dialog.open) return;
+    closing = true;
+    const exit = play(dialog, [{opacity:1,transform:"none"}, {opacity:0,transform:"translateY(26px) scale(.98)"}], 145);
+    const finish = () => { if (dialog.open) dialog.close(); };
+    if (exit?.finished?.then) exit.finished.then(finish, finish);
+    else finish();
+  };
+  close.addEventListener("click", dismiss);
+  dialog.addEventListener("click", e => { if (e.target === dialog) dismiss(); });
+  dialog.addEventListener("cancel", e => { e.preventDefault(); dismiss(); });
+  dialog.addEventListener("close", () => {
+    dialog.remove();
+    if (origin?.isConnected) origin.focus({ preventScroll:true });
+  });
   dialog.showModal();
+  play(dialog, [{opacity:.35,transform:"translateY(52px) scale(.965)"}, {opacity:1,transform:"none"}], 355);
+  play(summary, [{opacity:.18,transform:"translateY(9px)"}, {opacity:1,transform:"none"}], 280, 80);
 }
 
 function appendExerciseDetail(parent, label, value) {
@@ -2074,6 +2271,8 @@ async function verifyWebSession() {
 }
 
 function showLogin(message = "") {
+  document.querySelector(".exercise-dialog[open]")?.close();
+  painted = null;
   ++selectionId;
   selecting = false;
   dashboard.replaceChildren();
@@ -2102,54 +2301,8 @@ function showLogin(message = "") {
   const status = element("p", "login-status", message);
   status.setAttribute("aria-live", "polite");
 
-  const launch = element("div", "login-launch");
+  const launch = element("div", "login-launch", "APOS");
   launch.setAttribute("aria-hidden", "true");
-
-  const launchScene = element("div", "login-launch__scene");
-  launchScene.append(
-    element("span", "login-launch__ghost", "APOS"),
-    element("span", "login-launch__grid"),
-    element("span", "login-launch__gate login-launch__gate--left"),
-    element("span", "login-launch__gate login-launch__gate--right"),
-    element("span", "login-launch__beam login-launch__beam--a"),
-    element("span", "login-launch__beam login-launch__beam--b"),
-    element("span", "login-launch__beam login-launch__beam--c"),
-    element("span", "login-launch__hud login-launch__hud--tl", "LINK / SECURE"),
-    element("span", "login-launch__hud login-launch__hud--tr", "CORE / ONLINE"),
-    element("span", "login-launch__hud login-launch__hud--bl", "SYNC / ACTIVE"),
-    element("span", "login-launch__hud login-launch__hud--br", "VIEW / READY")
-  );
-  const particles = element("div", "login-launch__particles");
-  for (let i = 1; i <= 10; i += 1) particles.append(element("span", `login-launch__particle login-launch__particle--${i}`));
-  launchScene.append(particles);
-
-  const launchCore = element("div", "login-launch__core");
-  launchCore.append(
-    element("span", "login-launch__dial"),
-    element("span", "login-launch__ring login-launch__ring--outer"),
-    element("span", "login-launch__ring login-launch__ring--inner"),
-    element("span", "login-launch__orbit"),
-    element("span", "login-launch__orbit-dot"),
-    element("span", "login-launch__pulse"),
-    element("strong", "login-launch__mark", "APOS")
-  );
-  const launchCopy = element("div", "login-launch__copy");
-  launchCopy.append(
-    element("span", "login-launch__eyebrow", "SECURE SESSION ESTABLISHED"),
-    element("strong", "login-launch__title", "ATHLETICS PERFORMANCE OS"),
-    element("span", "login-launch__step login-launch__step--1", "AUTH / VERIFIED"),
-    element("span", "login-launch__step login-launch__step--2", "PERFORMANCE DATA / SYNCHRONIZED"),
-    element("span", "login-launch__step login-launch__step--3", "MOTION CORE / ONLINE"),
-    element("span", "login-launch__step login-launch__step--4", "WORKSPACE / READY")
-  );
-  const telemetry = element("div", "login-launch__telemetry");
-  telemetry.append(
-    element("span", "", "01 / AUTH"),
-    element("span", "", "02 / DATA"),
-    element("span", "", "03 / MOTION"),
-    element("span", "", "04 / VIEW")
-  );
-  launch.append(launchScene, launchCore, launchCopy, telemetry);
 
   let autoTimer = null;
   let authInFlight = false;
@@ -2200,7 +2353,7 @@ function showLogin(message = "") {
       input.readOnly = true;
       form.dataset.state = "success";
       panel.dataset.transition = "launch";
-      launch.setAttribute("aria-hidden", "false");
+      launch.append(element("span", "", "認証完了　/　練習計画を取得中"));
       status.classList.add("login-status--success");
       status.textContent = "認証完了。パフォーマンス環境を起動しています";
       button.textContent = "認証完了";
@@ -2224,7 +2377,7 @@ function showLogin(message = "") {
       }
     } finally {
       authInFlight = false;
-      if (document.body.contains(button)) {
+      if (document.body.contains(button) && form.dataset.state !== "success") {
         input.readOnly = false;
         button.disabled = false;
         button.textContent = "認証する";
@@ -2263,96 +2416,89 @@ function showLogin(message = "") {
 }
 
 function installTapFeedback() {
-  const selector = "button, [role='button']";
+  let drag, suppress, pressed;
+  const header = document.querySelector(".topbar");
+  if (header && window.ResizeObserver) {
+    const sync = () => document.documentElement.style.setProperty("--bar", header.offsetHeight + "px");
+    new ResizeObserver(sync).observe(header);
+  }
   const release = () => {
-    document.querySelectorAll(".is-pressed").forEach(node => {
-      setTimeout(() => node.classList.remove("is-pressed"), 180);
-    });
+    pressed?.classList.remove("is-pressed");
+    pressed = null;
   };
-  document.addEventListener("pointerdown", event => {
-    const target = event.target.closest(selector);
-    if (!target || target.disabled) return;
-    target.classList.add("is-pressed");
-  }, { passive: true });
-  document.addEventListener("pointerup", release, { passive: true });
-  document.addEventListener("pointercancel", release, { passive: true });
-  document.addEventListener("keydown", event => {
-    if (event.key !== "Enter" && event.key !== " ") return;
-    const target = event.target.closest(selector);
-    if (!target || target.disabled) return;
-    target.classList.add("is-pressed");
-  });
-  document.addEventListener("keyup", release);
+  const reset = () => {
+    if (drag?.view) drag.view.style.removeProperty("--pull");
+    drag = null;
+    release();
+  };
+  document.addEventListener("pointerdown", e => {
+    reset();
+    suppress = null;
+    if (!e.isPrimary || e.button !== 0) return;
+    pressed = e.target.closest("button:enabled");
+    pressed?.classList.add("is-pressed");
+    const view = e.target.closest(".view-content");
+    if (!view || e.pointerType !== "touch" || e.clientX < 28 || e.clientX > window.innerWidth - 28 ||
+        e.target.closest(".period-nav,.step-bar,.day-menu-row__detail,input,textarea,select,a,[contenteditable]") ||
+        !painted || selecting || window.getSelection()?.toString()) return;
+    drag = { x:e.clientX, y:e.clientY, id:e.pointerId, time:e.timeStamp, view, revision:selectionId };
+  }, { passive:true });
+  document.addEventListener("pointermove", e => {
+    if (!drag || drag.id !== e.pointerId) return;
+    const x = e.clientX - drag.x, y = Math.abs(e.clientY - drag.y);
+    if (y > 11 && y > Math.abs(x) * .65) return reset();
+    if (Math.abs(x) < 12 || Math.abs(x) < y * 1.7) return;
+    release();
+    drag.horizontal = true;
+    if (!prefersReducedMotion()) drag.view.style.setProperty("--pull", Math.max(-28, Math.min(28, x / 5)) + "px");
+  }, { passive:true });
+  document.addEventListener("pointerup", e => {
+    const from = drag;
+    reset();
+    if (!from || from.id !== e.pointerId || !from.horizontal) return;
+    suppress = e.timeStamp + 400;
+    const x = e.clientX - from.x;
+    if (Math.abs(x) < 58 || Math.abs(x) < Math.abs(e.clientY - from.y) * 1.8 ||
+        e.timeStamp - from.time > 850 || !from.view.isConnected || from.revision !== selectionId ||
+        window.getSelection()?.toString()) return;
+    runUiAction(null, "期間データを読み込み中", () => navigatePeriod(painted.mode, x < 0 ? 1 : -1)).catch(showFatalError);
+  }, { passive:true });
+  document.addEventListener("pointercancel", reset);
+  document.addEventListener("click", e => {
+    if (suppress && e.detail && e.timeStamp <= suppress && e.target.closest(".view-content")) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      suppress = null;
+    }
+  }, true);
+  window.addEventListener("blur", reset);
 }
 
-const actionFeedback = {
-  depth: 0,
-  overlay: null,
-  label: null,
-  timer: null,
-  shownAt: 0
-};
-
-function ensureActionLoadingOverlay() {
-  if (actionFeedback.overlay?.isConnected) return actionFeedback.overlay;
-  const overlay = element("div", "action-loading");
-  overlay.setAttribute("aria-hidden", "true");
-  const panel = element("div", "action-loading__panel");
-  panel.setAttribute("role", "status");
-  panel.setAttribute("aria-live", "polite");
-  const spinner = element("span", "action-loading__spinner");
-  const core = element("span", "action-loading__core", "APOS");
-  const copy = element("div", "action-loading__copy");
-  copy.append(
-    element("span", "action-loading__eyebrow", "PROCESSING"),
-    element("strong", "action-loading__label", "読み込み中"),
-    element("span", "action-loading__signal", "•••")
-  );
-  panel.append(spinner, core, copy);
-  overlay.append(panel);
-  document.body.append(overlay);
-  actionFeedback.overlay = overlay;
-  actionFeedback.label = copy.querySelector(".action-loading__label");
-  return overlay;
-}
-
-async function runUiAction(trigger, label, task, { delay = 120, minVisible = 420 } = {}) {
+let busySerial = 0;
+async function runUiAction(trigger, label, task) {
   if (trigger?.disabled) return;
-  const overlay = ensureActionLoadingOverlay();
-  actionFeedback.depth += 1;
+  const request = ++busySerial;
+  const status = document.querySelector("#action-status");
+  const timer = setTimeout(() => {
+    if (request !== busySerial || !state.webSessionToken) return;
+    document.body.dataset.actionBusy = "true";
+    if (status) status.textContent = label;
+  }, 110);
   if (trigger) {
-    trigger.classList.add("is-busy");
+    trigger.dataset.pending = String(request);
     trigger.setAttribute("aria-busy", "true");
   }
-  if (actionFeedback.label) actionFeedback.label.textContent = label || "読み込み中";
-
-  const show = () => {
-    actionFeedback.shownAt = performance.now();
-    overlay.dataset.visible = "true";
-    overlay.setAttribute("aria-hidden", "false");
-    document.body.dataset.actionBusy = "true";
-  };
-  clearTimeout(actionFeedback.timer);
-  actionFeedback.timer = setTimeout(show, prefersReducedMotion() ? 0 : delay);
-
   try {
     return await task();
   } finally {
-    actionFeedback.depth = Math.max(0, actionFeedback.depth - 1);
-    if (trigger?.isConnected) {
-      trigger.classList.remove("is-busy");
+    clearTimeout(timer);
+    if (trigger?.dataset.pending === String(request)) {
+      delete trigger.dataset.pending;
       trigger.removeAttribute("aria-busy");
     }
-    if (actionFeedback.depth === 0) {
-      clearTimeout(actionFeedback.timer);
-      const elapsed = performance.now() - actionFeedback.shownAt;
-      const wait = overlay.dataset.visible === "true" ? Math.max(0, minVisible - elapsed) : 0;
-      setTimeout(() => {
-        if (actionFeedback.depth !== 0) return;
-        overlay.dataset.visible = "false";
-        overlay.setAttribute("aria-hidden", "true");
-        delete document.body.dataset.actionBusy;
-      }, prefersReducedMotion() ? 0 : wait);
+    if (request === busySerial) {
+      delete document.body.dataset.actionBusy;
+      if (status) status.textContent = "";
     }
   }
 }
@@ -2478,6 +2624,7 @@ function showFatalError(error) {
     return;
   }
   displayFailed = true;
+  document.querySelector(".exercise-dialog[open]")?.close();
   document.body.dataset.authState = "error";
   console.error(error);
   dashboard.replaceChildren();
